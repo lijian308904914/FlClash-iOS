@@ -40,15 +40,39 @@ jobs:
             concord/target
           key: concord-ios-${{ hashFiles('ios/patches/concord-ios.patch', 'concord/Cargo.lock') }}
 
+      - name: Setup Rust target for iOS
+        run: rustup target add aarch64-apple-ios
+
+      - name: Fetch the Core's crates
+        working-directory: concord
+        run: cargo fetch --target aarch64-apple-ios
+
+      # The app's Rust side is built by Flutter's native assets during the app
+      # build, from crates this step fetches early enough to be checked.
+      - name: Fetch the app's Rust crates
+        working-directory: plugins/rust_api/rust
+        run: cargo fetch --target aarch64-apple-ios
+
+      # rquickjs-sys ships bindings for the macOS targets only. Its C sources
+      # are the same on iOS, and the crate includes whatever file the target
+      # names, so the macOS ones stand in for the iOS target.
+      - name: Give QuickJS the iOS bindings it does not ship
+        run: |
+          set -eu
+          find "$HOME/.cargo/registry/src" -maxdepth 2 -type d -name 'rquickjs-sys-*' | while read -r source; do
+            bindings="$source/src/bindings"
+            if [ -f "$bindings/aarch64-apple-darwin.rs" ] && [ ! -f "$bindings/aarch64-apple-ios.rs" ]; then
+              echo "seeding $source"
+              cp "$bindings/aarch64-apple-darwin.rs" "$bindings/aarch64-apple-ios.rs"
+            fi
+          done
+
       - name: Build libconcord.a
         working-directory: concord
         run: cargo build --release --target aarch64-apple-ios -p concord-ios
 
       - name: Install the Core for the extension
         run: cp concord/target/aarch64-apple-ios/release/libconcord.a ios/Core/libconcord.a
-
-      - name: Setup Rust target for iOS
-        run: rustup target add aarch64-apple-ios
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

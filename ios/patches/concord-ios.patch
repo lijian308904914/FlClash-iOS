@@ -83,10 +83,10 @@ index 0000000..bb2239f
 +workspace = true
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
 new file mode 100644
-index 0000000..5c7781d
+index 0000000..6be399a
 --- /dev/null
 +++ b/bins/ios/src/lib.rs
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,315 @@
 +//! Concord as an iOS static library: the Network Extension starts it, hands it the
 +//! `utun` descriptor the system gave the tunnel, and reads and writes the JSON-RPC frames
 +//! of the Flutter app over a Unix socket of its own.
@@ -103,6 +103,7 @@ index 0000000..5c7781d
 +
 +use std::ffi::{CStr, c_char};
 +use std::os::fd::{FromRawFd, OwnedFd};
++use std::sync::atomic::{AtomicBool, Ordering};
 +use std::sync::{Arc, Mutex, OnceLock};
 +
 +use concord_api::{Control, ControlOptions, ControlService, EventBus, LogBridge};
@@ -226,9 +227,14 @@ index 0000000..5c7781d
 +        return -1;
 +    };
 +    let path = path.to_owned();
++    // One listener for the process: a tunnel that starts again finds it bound.
++    if LISTENING.load(Ordering::SeqCst) {
++        return 0;
++    }
 +    let _ = std::fs::remove_file(&path);
 +    match UnixListener::bind(&path) {
 +        Ok(listener) => {
++            LISTENING.store(true, Ordering::SeqCst);
 +            core.runtime
 +                .handle()
 +                .clone()
@@ -241,6 +247,8 @@ index 0000000..5c7781d
 +        }
 +    }
 +}
++
++static LISTENING: AtomicBool = AtomicBool::new(false);
 +
 +async fn accept(core: &'static Core, listener: UnixListener) {
 +    loop {
