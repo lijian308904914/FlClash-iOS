@@ -109,7 +109,7 @@ final class ServicePlugin {
         result(false)
         return
       }
-      session.sendProviderMessage(payload) { reply in
+      try? session.sendProviderMessage(payload) { reply in
         let ok = reply
           .flatMap { try? JSONSerialization.jsonObject(with: $0) }
           .flatMap { ($0 as? [String: Any])?["ok"] as? Bool } ?? false
