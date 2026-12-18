@@ -1,0 +1,7 @@
+# QuickJS reaches for the stack guard iOS only exports from 12 on, while Rust
+# links its targets at 10.0 unless told otherwise; the app targets 15.0.
+[target.aarch64-apple-ios]
+rustflags = ["-Clink-arg=-mios-version-min=15.0"]
+
+[env]
+IPHONEOS_DEPLOYMENT_TARGET = "15.0"

@@ -1,0 +1,7 @@
+# The native-asset hooks start their cargo runs from this project, so the same
+# iOS floor is declared here as well: see plugins/rust_api/rust/.cargo.
+[target.aarch64-apple-ios]
+rustflags = ["-Clink-arg=-mios-version-min=15.0"]
+
+[env]
+IPHONEOS_DEPLOYMENT_TARGET = "15.0"
