@@ -189,7 +189,6 @@ class IOSCore extends CoreBackend {
   static IOSCore? _instance;
 
   final IosFrameChannel _channel;
-  final CoreClient _client;
   @override
   final CoreApi api;
 
@@ -204,7 +203,7 @@ class IOSCore extends CoreBackend {
 
   bool get _closed => _closeOperation != null;
 
-  IOSCore._(this._channel, this._client, this.api) {
+  IOSCore._(this._channel, this.api) {
     _sessionEvents = _channel.events.listen((event) {
       if (event is ChannelDisconnected && _connected && !_closed) {
         _connected = false;
@@ -229,7 +228,7 @@ class IOSCore extends CoreBackend {
       },
     );
     final client = CoreClient(channel, debug: kDebugMode);
-    return IOSCore._(channel, client, RpcCoreApi(client));
+    return IOSCore._(channel, RpcCoreApi(client));
   }
 
   /// The socket the extension binds inside the app group, where the host has

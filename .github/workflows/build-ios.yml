@@ -82,6 +82,21 @@ jobs:
           channel: stable
           cache: true
 
+      # On iOS the Core is the Network Extension's libconcord.a, and the app
+      # reaches it over the app group socket, so the asset build of `setup`
+      # (which builds the Core with a Go toolchain for the other platforms) is
+      # not part of this build.
+      - name: Skip the Core's native assets
+        run: |
+          python3 - <<'PY'
+          import re
+          path = 'pubspec.yaml'
+          text = open(path).read()
+          patched = re.sub(r'(setup:\s*\n\s*build_assets:\s*)true', r'\1false', text)
+          open(path, 'w').write(patched)
+          PY
+          grep -A2 'setup:' pubspec.yaml
+
       - name: Dependencies
         run: flutter pub get
 
