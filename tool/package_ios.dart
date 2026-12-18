@@ -17,16 +17,44 @@ Future<void> main(List<String> args) async {
 
   _writeGeneratedBundleConfig(root, bundleId);
   if (!skipBuild) {
-    final build = await Process.start('flutter', [
+    // Flutter prepares the project (xcconfig, plugins, ephemeral files) but
+    // `xcodebuild` builds it: its answer names the failing target, where
+    // Flutter's own signing check would stop an unsigned build.
+    final config = await Process.start('flutter', [
       'build',
       'ios',
       '--release',
       '--no-codesign',
+      '--config-only',
     ], workingDirectory: root);
+    await stdout.addStream(config.stdout);
+    await stderr.addStream(config.stderr);
+    if (await config.exitCode != 0) {
+      stderr.writeln('flutter build ios --config-only failed');
+      exit(1);
+    }
+    final build = await Process.start('xcodebuild', [
+      '-workspace',
+      '$root/ios/Runner.xcworkspace',
+      '-scheme',
+      'Runner',
+      '-configuration',
+      'Release',
+      '-sdk',
+      'iphoneos',
+      '-destination',
+      'generic/platform=iOS',
+      '-derivedDataPath',
+      '$root/build/ios',
+      'CODE_SIGNING_ALLOWED=NO',
+      'CODE_SIGNING_REQUIRED=NO',
+      'CODE_SIGN_IDENTITY=',
+      'build',
+    ]);
     await stdout.addStream(build.stdout);
     await stderr.addStream(build.stderr);
     if (await build.exitCode != 0) {
-      stderr.writeln('flutter build ios failed');
+      stderr.writeln('xcodebuild failed');
       exit(1);
     }
   }
@@ -34,7 +62,9 @@ Future<void> main(List<String> args) async {
   final app = Directory(
     '$root${Platform.pathSeparator}build'
     '${Platform.pathSeparator}ios'
-    '${Platform.pathSeparator}iphoneos'
+    '${Platform.pathSeparator}Build'
+    '${Platform.pathSeparator}Products'
+    '${Platform.pathSeparator}Release-iphoneos'
     '${Platform.pathSeparator}Runner.app',
   );
   if (!await app.exists()) {
