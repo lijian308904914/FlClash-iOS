@@ -363,6 +363,13 @@ class IOSCore extends CoreBackend {
   Future<void> setListening(bool on) async {
     if (on) {
       await _ensureTunnel();
+      if (!_connected) {
+        // A restart stops the engine before it starts it again: the session is
+        // what the engine's answer travels over.
+        _channel.connect();
+        await _channel.waitUntilConnected(const Duration(seconds: 20));
+        _connected = true;
+      }
       if (!_tunStarted) {
         _tunStarted = await iosPlatform.startTun();
         if (!_tunStarted) {
