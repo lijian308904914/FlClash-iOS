@@ -100,7 +100,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
           ListItem.open(
             title: Text(context.appLocalizations.mitmCertificateSettings),
             leading: const GlyphIcon(AppGlyphs.lockOpen),
-            widget: MitmView(isAndroid: system.isAndroid),
+            widget: MitmOptionsView(isAndroid: system.isAndroid),
           ),
         const _GeneralItem(),
         if (system.isIOS) const _LoopbackItem(),

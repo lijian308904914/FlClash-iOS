@@ -91,9 +91,9 @@ class _LogsViewState extends ConsumerState<LogsView>
     final appLocalizations = context.appLocalizations;
     return [
       if (system.isIOS)
-        IconButtonData(
+        PopupMenuItem(
           glyph: AppGlyphs.sync,
-          tooltip: context.appLocalizations.sync,
+          label: appLocalizations.sync,
           onPressed: _loadNative,
         ),
       PopupMenuItem(

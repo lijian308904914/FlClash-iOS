@@ -107,7 +107,8 @@ class IOSMitmTrustStore implements MitmTrustStore {
   }
 
   @override
-  Future<bool> remove(MitmCertificate ca) async => false;
+  Future<MitmRemoveOutcome> remove(MitmCertificate ca) async =>
+      MitmRemoveOutcome.userStore;
 }
 
 List<int> mitmCertificateDer(MitmCertificate ca) {

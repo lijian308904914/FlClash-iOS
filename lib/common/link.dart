@@ -39,6 +39,21 @@ String? _installConfigUrl(Uri uri) {
   return url == null || url.isEmpty ? null : url;
 }
 
+/// The subscription URL inside an `install-config` link, or [raw] itself when
+/// it carries none. iOS subscriptions arrive this way.
+String unwrapInstallConfigUrl(String raw) {
+  final text = raw.trim();
+  final uri = Uri.tryParse(text);
+  if (uri == null) {
+    return text;
+  }
+  final inner = uri.queryParameters['url']?.trim();
+  if (inner != null && inner.isNotEmpty) {
+    return inner;
+  }
+  return text;
+}
+
 const _linkChannel = MethodChannel('$packageName/link');
 
 /// The links Android hands MainActivity. The plugin holds those that come
