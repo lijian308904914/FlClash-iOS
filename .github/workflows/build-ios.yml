@@ -55,6 +55,12 @@ jobs:
         working-directory: plugins/rust_api/rust
         run: cargo fetch --target aarch64-apple-ios
 
+      # The pinned libc predates its iOS dyld bindings, which `backtrace`
+      # needs as soon as the app's Rust side is built for a device.
+      - name: Refresh libc for the iOS dyld symbols
+        working-directory: plugins/rust_api/rust
+        run: cargo update -p libc
+
       # rquickjs-sys ships bindings for the macOS targets only. Its C sources
       # are the same on iOS, and the crate includes whatever file the target
       # names, so the macOS ones stand in for the iOS target.
