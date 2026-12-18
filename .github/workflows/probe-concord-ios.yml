@@ -1,0 +1,39 @@
+name: probe-concord-ios
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-26
+    steps:
+      - name: Checkout concord
+        uses: actions/checkout@v4
+        with:
+          repository: concord-net/concord
+          ref: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+          path: concord
+          submodules: false
+
+      - name: Show toolchain pin
+        working-directory: concord
+        run: cat rust-toolchain.toml || true
+
+      - name: Install toolchain and iOS target
+        working-directory: concord
+        run: |
+          rustup show
+          rustup target add aarch64-apple-ios
+
+      - name: Build concord-ffi for iOS
+        working-directory: concord
+        run: cargo build -p concord-ffi --release --target aarch64-apple-ios 2>&1 | tail -120
+
+      - name: Build concord tun crate for iOS
+        working-directory: concord
+        run: cargo build -p concord-tun --release --target aarch64-apple-ios 2>&1 | tail -80
+
+      - name: List produced libraries
+        if: always()
+        working-directory: concord
+        run: ls -la target/aarch64-apple-ios/release/*.a 2>/dev/null || true
