@@ -438,6 +438,11 @@ func handleUDPConn(packet C.PacketAdapter) {
 		return
 	}
 
+	if interceptUDP(metadata) {
+		packet.Drop()
+		return
+	}
+
 	key := packet.Key()
 	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
 		sender := newPacketSender()
@@ -502,8 +507,16 @@ func handleUDPConn(packet C.PacketAdapter) {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
+	handleTCPConnWithInterception(connCtx, true)
+}
+
+func handleTCPConnWithInterception(connCtx C.ConnContext, intercept bool) {
 	if !isHandle(connCtx.Metadata().Type) {
 		_ = connCtx.Conn().Close()
+		return
+	}
+
+	if intercept && interceptTCP(connCtx) {
 		return
 	}
 
