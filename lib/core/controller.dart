@@ -18,7 +18,10 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
 
   factory CoreController() {
     return _instance ??= CoreController._(
-      system.isAndroid ? coreLib! : coreService!,
+      switch (system.isAndroid) {
+        true => coreLib!,
+        false => system.isIOS ? coreIOS! : coreService!,
+      },
     );
   }
 
@@ -69,6 +72,15 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     final CoreLib lib => lib.androidService,
     _ => null,
   };
+
+  /// Starts or stops what carries traffic. On iOS the Core sits behind the
+  /// tunnel, so the tun the extension holds is part of it.
+  Future<void> setListening(bool on) async {
+    if (_backend case final IOSCore core) {
+      return core.setListening(on);
+    }
+    await (on ? api.startEngine() : api.stopEngine());
+  }
 
   Future<void> init(int version) async {
     await ensureHomeDir();

@@ -84,8 +84,7 @@ class SetupAction extends _$SetupAction
   Future<int?> restoreService(bool autoRun) => Future.value(autoRun ? 0 : null);
 
   @protected
-  Future<void> setListening(bool on) =>
-      on ? _core.api.startEngine() : _core.api.stopEngine();
+  Future<void> setListening(bool on) => _core.setListening(on);
 
   @override
   _RunMark get _runMark {

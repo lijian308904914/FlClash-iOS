@@ -7,7 +7,9 @@ import 'package:fl_clash/common/future.dart';
 import 'package:fl_clash/common/release_asset.dart';
 import 'package:fl_clash/common/snowflake.dart';
 import 'package:fl_clash/common/system.dart';
+import 'package:fl_clash/plugins/ios.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -46,7 +48,9 @@ class AppPath {
   }
 
   void _bind() {
-    _dataDir = ResolveOnce(supportDirectory);
+    _dataDir = ResolveOnce(
+      system.isIOS ? _appGroupDirectory : supportDirectory,
+    );
     _downloadDir = ResolveOnce(downloadDirectory);
     _tempDir = ResolveOnce(temporaryDirectory);
     cacheDirectory().then(cacheDir.complete);
@@ -55,6 +59,63 @@ class AppPath {
   factory AppPath() {
     _instance ??= AppPath._internal();
     return _instance!;
+  }
+
+  /// The container the tunnel shares with the app: the Core reads the profiles
+  /// the app writes, and both processes need the same home directory.
+  static Future<Directory> _appGroupDirectory() async {
+    String? path;
+    try {
+      path = await iosPlatform.appGroupPath();
+    } on MissingPluginException {
+      return supportDirectory();
+    } on PlatformException {
+      return supportDirectory();
+    }
+    return resolveIOSDataDirectory(path, await supportDirectory());
+  }
+
+  @visibleForTesting
+  static Future<Directory> resolveIOSDataDirectory(
+    String? sharedPath,
+    Directory legacy,
+  ) async {
+    if (sharedPath == null) return legacy;
+    final shared = Directory(sharedPath);
+    await shared.create(recursive: true);
+    if (equals(legacy.absolute.path, shared.absolute.path) ||
+        !await legacy.exists()) {
+      return shared;
+    }
+    final migration = File(join(shared.path, '.legacy-data-migrated'));
+    if (await migration.exists()) return shared;
+    await _copyLegacyData(legacy, shared);
+    await migration.writeAsString('complete', flush: true);
+    return shared;
+  }
+
+  static Future<void> _copyLegacyData(Directory source, Directory target) async {
+    await for (final entry in source.list(followLinks: false)) {
+      final name = basename(entry.path);
+      if (const {
+        'responses',
+        'core-events',
+        'run_time',
+        'shared_state.json',
+        'FlClash.lock',
+      }.contains(name)) {
+        continue;
+      }
+      final destination = join(target.path, name);
+      if (entry is Directory) {
+        final directory = Directory(destination);
+        await directory.create(recursive: true);
+        await _copyLegacyData(entry, directory);
+      } else if (entry is File && !await File(destination).exists()) {
+        final temporary = await entry.copy('$destination.migrating');
+        await temporary.rename(destination);
+      }
+    }
   }
 
   String get executableExtension {

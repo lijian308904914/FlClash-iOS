@@ -478,3 +478,92 @@ index 7e773e2..703f43e 100644
    "x86_64-apple-darwin",
    "aarch64-linux-android",
    "armv7-linux-androideabi",
+diff --git a/vendor/gotatun/Cargo.toml b/vendor/gotatun/Cargo.toml
+index fe7a862..ca9af51 100644
+--- a/vendor/gotatun/Cargo.toml
++++ b/vendor/gotatun/Cargo.toml
+@@ -257,7 +257,7 @@ version = "0.7.39"
+ optional = true
+ default-features = false
+ 
+-[target."cfg(unix)".dependencies.nix]
++[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies.nix]
+ version = "0.31"
+ features = [
+     "fs",
+diff --git a/vendor/gotatun/src/device/uapi/mod.rs b/vendor/gotatun/src/device/uapi/mod.rs
+index fb46050..0c4b136 100644
+--- a/vendor/gotatun/src/device/uapi/mod.rs
++++ b/vendor/gotatun/src/device/uapi/mod.rs
+@@ -43,7 +43,7 @@ use crate::serialization::KeyBytes;
+ use command::{Get, GetPeer, GetResponse, Peer, Request, Response, Set, SetPeer, SetResponse};
+ use eyre::{Context, bail, eyre};
+ use libc::EINVAL;
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "ios")))]
+ use nix::unistd::{Gid, Uid};
+ use std::collections::HashSet;
+ use std::fmt::Debug;
+@@ -147,7 +147,7 @@ impl UapiServer {
+     /// [configuration protocol](https://www.wireguard.com/xplatform/#configuration-protocol).
+     ///
+     /// Optionally, set the owner of the socket using `uid` and `gid`.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "ios")))]
+     pub fn default_unix_socket(
+         name: &str,
+         uid: Option<Uid>,
+diff --git a/vendor/gotatun/src/sleepyinstant/ios.rs b/vendor/gotatun/src/sleepyinstant/ios.rs
+new file mode 100644
+index 0000000..09e1a7b
+--- /dev/null
++++ b/vendor/gotatun/src/sleepyinstant/ios.rs
+@@ -0,0 +1,25 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at https://mozilla.org/MPL/2.0/.
++
++//! iOS keeps the clock `std` offers: the crate's own timer calls `nix`, which
++//! does not build for the platform.
++
++use std::time::Duration;
++
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Instant {
++    t: std::time::Instant,
++}
++
++impl Instant {
++    pub(crate) fn now() -> Self {
++        Self {
++            t: std::time::Instant::now(),
++        }
++    }
++
++    pub(crate) fn checked_duration_since(&self, earlier: Instant) -> Option<Duration> {
++        self.t.checked_duration_since(earlier.t)
++    }
++}
+diff --git a/vendor/gotatun/src/sleepyinstant/mod.rs b/vendor/gotatun/src/sleepyinstant/mod.rs
+index 37d1ca5..adfbc1e 100644
+--- a/vendor/gotatun/src/sleepyinstant/mod.rs
++++ b/vendor/gotatun/src/sleepyinstant/mod.rs
+@@ -20,9 +20,16 @@ mod windows;
+ #[cfg(target_os = "windows")]
+ use windows as inner;
+ 
+-#[cfg(unix)]
++// iOS has no `nix`: the tun a Network Extension owns is the only socket the
++// crate touches there, so `std`'s clock stands in for the sleep-aware one.
++#[cfg(target_os = "ios")]
++mod ios;
++#[cfg(target_os = "ios")]
++use ios as inner;
++
++#[cfg(all(unix, not(target_os = "ios")))]
+ mod unix;
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "ios")))]
+ use unix as inner;
+ 
+ /// A measurement of a monotonically nondecreasing clock.
