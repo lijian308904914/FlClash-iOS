@@ -76,6 +76,14 @@ jobs:
       - name: Install the Core for the extension
         run: cp concord/target/aarch64-apple-ios/release/libconcord.a ios/Core/libconcord.a
 
+      - name: Use the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          newest="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          echo "using $newest"
+          sudo xcode-select -s "$newest" || true
+          xcodebuild -version
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
