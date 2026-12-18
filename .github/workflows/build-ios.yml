@@ -16,7 +16,9 @@ concurrency:
 jobs:
   build:
     name: Build iOS Unsigned IPA
-    runs-on: macos-26
+    # macOS 26 runners are scarce and jobs were not acquired; the project is an
+    # Xcode 16 one, and the macOS 15 image carries that toolchain.
+    runs-on: macos-15
     timeout-minutes: 180
     steps:
       - name: Allow https submodules
