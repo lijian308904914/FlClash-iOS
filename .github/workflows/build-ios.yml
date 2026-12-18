@@ -46,7 +46,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
 
       - name: Build iOS IPA (unsigned)
-        run: dart setup.dart ios --no-codesign -v
+        run: dart setup.dart ios --no-codesign -v --ios-bundle-id love.muyu.flclash
 
       - name: Upload analyze log
         if: always()
