@@ -123,7 +123,7 @@ func loadConfig(path string) (*config.Config, error) {
 }
 
 func withPlatformLimits(cfg *config.Config) *config.Config {
-	if features.IOS {
+	if iosBuild {
 		applyIOSConfigLimits(cfg)
 	}
 	if cfg.NTP.WriteToSystem && !systemTimeWritable {
