@@ -7,6 +7,19 @@ public enum AppGroupLocation {
     container: { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
   )
 
+  /// The Core's socket sits in the container root rather than beside the data:
+  /// a re-signed profile moves the data into a `FlClash-<bundle id>` directory,
+  /// and a `sockaddr_un` has only 104 bytes for the path.
+  public static var socketFile: URL? {
+    guard let directory else {
+      return nil
+    }
+    let root = directory.lastPathComponent.hasPrefix("FlClash-")
+      ? directory.deletingLastPathComponent()
+      : directory
+    return root.appendingPathComponent("core.sock")
+  }
+
   public static func resolve(
     bundleIdentifier: String,
     profileGroups: [String],

@@ -177,10 +177,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   private func socketPath() -> String? {
-    guard let directory = sharedStateStore.appGroupDirectory() else {
-      return nil
-    }
-    return directory.appendingPathComponent(PacketTunnelProvider.socketName).path
+    AppGroupLocation.socketFile?.path
   }
 
   private func reloadControls() {
@@ -194,9 +191,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private static func reply(_ ok: Bool) -> Data {
     (try? JSONSerialization.data(withJSONObject: ["ok": ok])) ?? Data()
   }
-
-  /// The name the app connects to, inside the app group.
-  static let socketName = "core.sock"
 }
 
 private enum PacketTunnelProviderError: LocalizedError, CustomNSError {

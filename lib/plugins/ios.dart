@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 
 /// The bundle identifier the native hosts answer on, shared with Android's
@@ -29,6 +27,12 @@ final class IosPlatform {
   /// carries no App Group entitlement.
   Future<String?> appGroupPath() =>
       _channel.invokeMethod<String>('appGroupPath');
+
+  /// The socket the extension listens on. It sits in the group's container
+  /// root, where a re-signed profile keeps the path inside what a Unix socket
+  /// address takes.
+  Future<String?> coreSocketPath() =>
+      _channel.invokeMethod<String>('coreSocketPath');
 
   /// The run's options, which the extension reads as it builds the tunnel's
   /// network settings.

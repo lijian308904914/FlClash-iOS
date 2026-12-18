@@ -1,0 +1,88 @@
+name: Build iOS IPA
+
+# Builds the unsigned arm64 IPA of the Flutter app with the concord Core linked
+# into the Network Extension. Nothing here needs signing credentials: the app
+# and its extensions are signed ad hoc so the app group works.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build iOS Unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - name: Allow https submodules
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Apply the iOS patch to concord
+        run: git -C concord apply --whitespace=nowarn "$GITHUB_WORKSPACE/ios/patches/concord-ios.patch"
+
+      - name: Cache the Core's crate artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            concord/target
+          key: concord-ios-${{ hashFiles('ios/patches/concord-ios.patch', 'concord/Cargo.lock') }}
+
+      - name: Build libconcord.a
+        working-directory: concord
+        run: cargo build --release --target aarch64-apple-ios -p concord-ios
+
+      - name: Install the Core for the extension
+        run: cp concord/target/aarch64-apple-ios/release/libconcord.a ios/Core/libconcord.a
+
+      - name: Setup Rust target for iOS
+        run: rustup target add aarch64-apple-ios
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Generate localizations and code
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze (non blocking)
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+
+      - name: Build the app and package it
+        run: dart run tool/package_ios.dart --bundle-id love.muyu.flclash
+
+      - name: Upload analyze log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analyze-log
+          path: analyze.log
+          if-no-files-found: warn
+
+      - name: Upload the IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-iOS-arm64-unsigned
+          path: dist/*.ipa
+          if-no-files-found: warn

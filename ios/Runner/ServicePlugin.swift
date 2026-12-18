@@ -51,6 +51,8 @@ final class ServicePlugin {
     switch call.method {
     case "appGroupPath":
       result(NEHelper.appGroupDirectory?.path)
+    case "coreSocketPath":
+      result(AppGroupLocation.socketFile?.path)
     case "syncState":
       guard let data = (call.arguments as? String)?.data(using: .utf8),
             sharedStateStore.saveSharedState(data) else {
@@ -66,7 +68,7 @@ final class ServicePlugin {
       Task {
         do {
           _ = try await NEHelper.start()
-          result(await status())
+          result(await settle())
         } catch {
           logger.error("startTunnel: \(error.localizedDescription, privacy: .public)")
           result(FlutterError(
@@ -134,5 +136,21 @@ final class ServicePlugin {
     case .invalid: return "invalid"
     @unknown default: return "invalid"
     }
+  }
+
+  /// Starting the tunnel returns before it is up, and the app needs the state
+  /// it settled on: a tunnel that never connects must fail where it is asked
+  /// for, not later when no frame arrives.
+  private func settle() async -> String {
+    let deadline = Date().addingTimeInterval(30)
+    var state = await status()
+    while state != "connected" && Date() < deadline {
+      if state == "disconnected" || state == "invalid" {
+        return state
+      }
+      try? await Task.sleep(nanoseconds: 200_000_000)
+      state = await status()
+    }
+    return state
   }
 }

@@ -37,7 +37,20 @@ public enum NEHelper {
   @MainActor
   public static func loadManager() async throws -> NETunnelProviderManager? {
     let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-    return managers.first(where: isManagedManager)
+    if let managed = managers.first(where: isManagedManager) {
+      return managed
+    }
+    // The first run has no preferences to load: they are written when the
+    // tunnel starts.
+    let proto = NETunnelProviderProtocol()
+    proto.providerBundleIdentifier = providerBundleIdentifier
+    proto.serverAddress = "FlClash"
+    proto.disconnectOnSleep = false
+    let manager = NETunnelProviderManager()
+    manager.protocolConfiguration = proto
+    manager.localizedDescription = "FlClash"
+    manager.isEnabled = true
+    return manager
   }
 
   public static func isRunning(_ status: NEVPNStatus) -> Bool {

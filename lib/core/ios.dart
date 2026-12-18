@@ -220,14 +220,20 @@ class IOSCore extends CoreBackend {
 
   static IOSCore _create() {
     final channel = IosFrameChannel(
-      socketPath: () async => join(await appPath.homeDirPath, _socketName),
+      socketPath: () async {
+        final path = await iosPlatform.coreSocketPath();
+        if (path != null && path.isNotEmpty) {
+          return path;
+        }
+        return join(await appPath.homeDirPath, _socketName);
+      },
     );
     final client = CoreClient(channel, debug: kDebugMode);
     return IOSCore._(channel, client, RpcCoreApi(client));
   }
 
-  /// The socket the extension binds inside the app group; the path stays
-  /// inside the 104 bytes a `sockaddr_un` takes.
+  /// The socket the extension binds inside the app group, where the host has
+  /// no shorter path to offer.
   static const _socketName = 'core.sock';
 
   @override
@@ -309,8 +315,8 @@ class IOSCore extends CoreBackend {
 
   Future<CoreLifecycleResult> _stop() async {
     await setListening(false);
-    _channel.disconnect();
     _connected = false;
+    _channel.disconnect();
     return CoreLifecycleResult(
       revision: _lifecycleRevision,
       outcome: CoreLifecycleOutcome.applied,
