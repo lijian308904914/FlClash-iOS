@@ -101,7 +101,7 @@ final class ServicePlugin {
   private func request(_ method: String, result: @escaping FlutterResult) {
     Task {
       guard let manager = try? await NEHelper.loadManager(),
-            let session = manager?.connection as? NETunnelProviderSession,
+            let session = manager.connection as? NETunnelProviderSession,
             session.status == .connected,
             let payload = try? JSONSerialization.data(
               withJSONObject: ["method": method]
@@ -124,9 +124,7 @@ final class ServicePlugin {
     guard let manager = try? await NEHelper.loadManager() else {
       return "invalid"
     }
-    guard let connection = manager?.connection else {
-      return "invalid"
-    }
+    let connection = manager.connection
     switch connection.status {
     case .connected: return "connected"
     case .connecting: return "connecting"
