@@ -198,10 +198,13 @@ func applyConfig(params *SetupParams) (result error) {
 	diagnostics.Record("config.activate.begin", nil)
 	hub.ApplyConfig(cfg)
 	activateMitm(engine)
+	currentRuleTable.observe()
 	appliedRoutingDigest, appliedRoutingDigestValid = digest, digestValid
 	patchSelectGroup(params.SelectedMap)
-	bumpRouteEpoch()
 	updateListeners(cfg)
+	// After the listeners: a probe sent while the TUN is rebuilt carries the
+	// older epoch, and its failure goes with it.
+	bumpRouteEpoch()
 	reconcileGeoUpdater()
 	scheduleLoadMemoryRelease()
 	diagnostics.Record("config.activate.end", nil)

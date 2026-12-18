@@ -27,18 +27,20 @@ class Switch extends StatefulWidget {
   static const trackWidth = 52.0;
   static const trackHeight = 32.0;
 
+  /// M3's layout: 4 dp either side of the track, as tall as a tap target.
+  static const edgeInset = 4.0;
+
   @override
   State<Switch> createState() => _SwitchState();
 }
 
 class _SwitchState extends State<Switch> with TickerProviderStateMixin {
-  // M3's layout: 4 dp either side of the track, as tall as a tap target.
-  static const _inset = 4.0;
+  static const _inset = Switch.edgeInset;
   static const _thumb = 24.0;
   static const _midThumb = Size(34, 22);
   static const _heldThumb = 40.0;
   static const _heldStretch = Offset(10, -2);
-  static const _toggleDuration = Duration(milliseconds: 240);
+  static const _toggleDuration = Duration(milliseconds: 300);
   static const _pressDuration = Duration(milliseconds: 150);
   static const _tapLift = Duration(milliseconds: 200);
 
@@ -49,8 +51,8 @@ class _SwitchState extends State<Switch> with TickerProviderStateMixin {
   );
   late final _position = CurvedAnimation(
     parent: _toggle,
-    curve: Curves.easeInOutCubic,
-    reverseCurve: Curves.easeInOutCubic,
+    curve: Curves.easeOutBack,
+    reverseCurve: Curves.easeOutBack.flipped,
   );
   late final _pressController = AnimationController(
     vsync: this,
@@ -77,10 +79,15 @@ class _SwitchState extends State<Switch> with TickerProviderStateMixin {
   void didUpdateWidget(Switch oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      if (!_dragging) {
+      if (_toggle.isDismissed || _toggle.isCompleted) {
         _position
-          ..curve = Curves.easeInOutCubic
-          ..reverseCurve = Curves.easeInOutCubic;
+          ..curve = Curves.easeOutBack
+          ..reverseCurve = Curves.easeOutBack.flipped;
+      }
+      // A drag hands over its flip with the thumb already past halfway.
+      final across = (_toggle.value - (widget.value ? 1 : 0)).abs() > 0.5;
+      if (across && widget.onChanged != null) {
+        _liftAcross();
       }
       _settle();
     }
@@ -128,12 +135,12 @@ class _SwitchState extends State<Switch> with TickerProviderStateMixin {
   }
 
   void _handleRelease() {
-    _pressController.value = 0;
-    _tapLiftTimer?.cancel();
     if (!_dragging) {
       _flip();
+      _liftAcross();
       return;
     }
+    _pressController.reverse();
     _dragging = false;
     if (_toggle.value >= 0.5 == widget.value) {
       _settle();
@@ -157,9 +164,11 @@ class _SwitchState extends State<Switch> with TickerProviderStateMixin {
   }
 
   Rect _thumbIn(Rect track, bool rtl) {
+    final on = _toggle.value;
+    final stretch = math.sin(math.pi * on.clamp(0.0, 1.0));
     final size = Size.lerp(
-      const Size.square(_thumb),
-      const Size.square(_heldThumb),
+      Size.lerp(const Size.square(_thumb), _midThumb, stretch),
+      const Size.square(_heldThumb) + _heldStretch * stretch,
       _press.value,
     )!;
     final along =

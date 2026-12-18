@@ -1,9 +1,9 @@
 import 'dart:io';
 
+import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/manager/core_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -19,7 +19,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../helpers/app_paths.dart';
@@ -33,7 +32,6 @@ const _nullProfileSetupState = SetupState(
   profileId: null,
   profileLastUpdateDate: null,
   profileType: ProfileType.file,
-  extendType: ExtendType.standard,
   rules: [],
   proxyGroups: [],
   addedRules: [],
@@ -76,6 +74,13 @@ class _ApplyRecordingSetupAction extends SetupAction {
   void applyProfileDebounce({bool silence = false, bool force = false}) {
     applies++;
   }
+}
+
+class _LostRecordingSetupAction extends SetupAction {
+  int lostCount = 0;
+
+  @override
+  void onCoreLost() => lostCount++;
 }
 
 _MockCoreHandlerInterface _coreInterface() {
@@ -140,19 +145,6 @@ Future<void> _waitForSetupToSettle(
 }
 
 void main() {
-  testWidgets('provider refresh tolerates a core disconnected during the request', (tester) async {
-    final coreInterface = _coreInterface();
-    when(() => coreInterface.getExternalProvider(any())).thenThrow(
-      const CoreMethodException(code: 'transport_disconnected', message: 'stopped'),
-    );
-    await _pumpCoreManager(tester, coreInterface);
-    final dynamic listener = tester.state(find.byType(CoreManager));
-    await listener.onLoaded('subscription');
-    verify(() => coreInterface.getExternalProvider('subscription')).called(1);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
   late Directory profileSwitchTempDir;
 
   setUpAll(() async {
@@ -162,13 +154,7 @@ void main() {
         options: CoreOptions(testUrl: ''),
       ),
     );
-    await AppLocalizations.load(const Locale('en'));
-    globalState.packageInfo = PackageInfo(
-      appName: 'FlClash',
-      packageName: 'com.follow.clash',
-      version: '0.0.0',
-      buildNumber: '0',
-    );
+    loadAppLocalizations(const Locale('en'));
     profileSwitchTempDir = Directory.systemTemp.createTempSync(
       'core_manager_test',
     );
@@ -234,6 +220,88 @@ void main() {
 
     expect(container.read(coreStatusProvider), CoreStatus.disconnected);
     expect(find.text('boom'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a crash ends the run here without telling the Core to stop', (
+    tester,
+  ) async {
+    final coreInterface = _coreInterface();
+    final setup = _LostRecordingSetupAction();
+    final container = await _pumpCoreManager(
+      tester,
+      coreInterface,
+      overrides: [setupActionProvider.overrideWith(() => setup)],
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+
+    coreEventManager.sendEvent(_crash);
+    await tester.pump();
+
+    expect(container.read(coreStatusProvider), CoreStatus.disconnected);
+    expect(setup.lostCount, 1);
+    verifyNever(() => coreInterface.stopListener());
+
+    await tester.pumpWidget(const SizedBox());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('connections still open close once the core is gone', (
+    tester,
+  ) async {
+    final container = await _pumpCoreManager(tester, _coreInterface());
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+    container
+        .read(requestsProvider.notifier)
+        .addRequest(
+          TrackerInfo(
+            id: 'a',
+            start: DateTime.utc(2026),
+            metadata: const Metadata(network: 'tcp', host: 'example.com'),
+            chains: const ['Proxy'],
+            rule: 'MATCH',
+            rulePayload: '',
+          ),
+        );
+    await tester.pump();
+    expect(container.read(requestsProvider).activeCount, 1);
+
+    container.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+    await tester.pump();
+
+    expect(container.read(requestsProvider).activeCount, 0);
+    expect(container.read(requestsProvider)['a']!.closedAt, isNotNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a connection whose dial failed is recorded closed when the '
+      'Core says', (tester) async {
+    final container = await _pumpCoreManager(tester, _coreInterface());
+
+    coreEventManager.sendEvent(
+      const CoreEvent(
+        type: CoreEventType.request,
+        data: {
+          'id': 'a',
+          'start': '2026-11-21T08:00:00Z',
+          'metadata': {'network': 'tcp', 'host': 'example.com'},
+          'chains': ['Proxy'],
+          'rule': 'Match',
+          'rulePayload': '',
+          'closedAt': '2026-11-21T08:00:00Z',
+          'failure': {'kind': 'timeout', 'message': 'i/o timeout'},
+        },
+      ),
+    );
+    await tester.pump();
+
+    final connection = container.read(requestsProvider)['a']!;
+    expect(connection.closedAt, DateTime.utc(2026, 11, 21, 8));
+    expect(connection.failure?.kind, ConnectionFailureKind.timeout);
+    expect(container.read(requestCountProvider), 1);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -570,7 +638,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('rapid A -> B -> C applies only C when it is rejected', (
+    testWidgets('rapid A -> B -> C settles on C even when both are rejected', (
       tester,
     ) async {
       final coreInterface = _coreInterface();
@@ -599,68 +667,11 @@ void main() {
 
       container.read(currentProfileIdProvider.notifier).value = b.id;
       container.read(currentProfileIdProvider.notifier).value = c.id;
-      await _waitForSetupToSettle(tester, () => setupCalls >= 1);
+      await _waitForSetupToSettle(tester, () => setupCalls >= 2);
 
       expect(container.read(currentProfileIdProvider), c.id);
-      expect(setupCalls, 1);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets('a rejected switch restores the applied selection without '
-        'reloading it', (tester) async {
-      final coreInterface = _coreInterface();
-      var setupCalls = 0;
-      when(
-        () => coreInterface.getProfileBase(any()),
-      ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
-      when(() => coreInterface.setupConfig(any())).thenAnswer((_) async {
-        setupCalls++;
-        if (setupCalls > 1) {
-          throw const CoreMethodException(
-            code: 'config_preserved',
-            message: 'invalid new subscription',
-          );
-        }
-      });
-      when(
-        () => coreInterface.getProxies(),
-      ).thenAnswer((_) async => const ProxiesData(all: [], proxies: {}));
-      when(
-        () => coreInterface.getExternalProviders(),
-      ).thenAnswer((_) async => []);
-      final container = await _pumpCoreManager(
-        tester,
-        coreInterface,
-        overrides: [
-          initProvider.overrideWithBuild((_, _) => true),
-          profilesProvider.overrideWith(() => TestProfiles([previous, next])),
-          currentProfileIdProvider.overrideWithBuild((_, _) => previous.id),
-          setupStateProvider.overrideWith(
-            (_, id) => _nullProfileSetupState.copyWith(profileId: id),
-          ),
-        ],
-      );
-      globalState.container = container;
-      await tester.runAsync(() async {
-        expect(
-          await container
-              .read(setupActionProvider.notifier)
-              .applyProfile(force: true),
-          isTrue,
-        );
-      });
-      final appliedMd5 = globalState.lastConfigMd5;
-      container.read(currentProfileIdProvider.notifier).value = next.id;
-      await _waitForSetupToSettle(
-        tester,
-        () =>
-            setupCalls == 2 &&
-            container.read(currentProfileIdProvider) == previous.id,
-      );
-      expect(container.read(currentProfileIdProvider), previous.id);
-      expect(globalState.lastConfigMd5, appliedMd5);
       expect(setupCalls, 2);
+
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

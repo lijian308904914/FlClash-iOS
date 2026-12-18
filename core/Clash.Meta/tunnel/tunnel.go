@@ -432,14 +432,9 @@ func handleUDPConn(packet C.PacketAdapter) {
 	}
 	fixMetadata(metadata) // fix some metadata not set via metadata.SetRemoteAddr or metadata.SetRemoteAddress
 
-	checkedMetadata := metadata.Clone()
-	if err := preHandleMetadata(checkedMetadata); err != nil { // precheck without modify metadata
+	if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata
 		packet.Drop()
 		log.Debugln("[Metadata PreHandle] error: %s", err)
-		return
-	}
-	if interceptUDP(checkedMetadata) {
-		packet.Drop()
 		return
 	}
 
@@ -478,6 +473,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 				logMetadataErr(metadata, rule, proxy, err)
 			})
 			if err != nil {
+				notifyDialFailure(metadata, rule, proxy, err)
 				return nil, nil, err
 			}
 			logMetadata(metadata, rule, rawPc)
@@ -506,10 +502,6 @@ func handleUDPConn(packet C.PacketAdapter) {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
-	handleTCPConnWithInterception(connCtx, true)
-}
-
-func handleTCPConnWithInterception(connCtx C.ConnContext, intercept bool) {
 	if !isHandle(connCtx.Metadata().Type) {
 		_ = connCtx.Conn().Close()
 		return
@@ -547,10 +539,6 @@ func handleTCPConnWithInterception(connCtx C.ConnContext, intercept bool) {
 	if preHandleFailed {
 		log.Debugln("[Metadata PreHandle] failed to sniff a domain for connection %s --> %s, give up",
 			metadata.SourceDetail(), metadata.RemoteAddress())
-		return
-	}
-
-	if intercept && interceptTCP(connCtx) {
 		return
 	}
 
@@ -622,6 +610,7 @@ func handleTCPConnWithInterception(connCtx C.ConnContext, intercept bool) {
 		logMetadataErr(metadata, rule, proxy, err)
 	})
 	if err != nil {
+		notifyDialFailure(metadata, rule, proxy, err)
 		return
 	}
 	logMetadata(metadata, rule, remoteConn)

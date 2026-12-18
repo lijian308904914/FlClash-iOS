@@ -1,4 +1,4 @@
-//go:build android || ios || !(windows || linux || darwin)
+//go:build !(windows || linux || darwin)
 
 package ntp
 

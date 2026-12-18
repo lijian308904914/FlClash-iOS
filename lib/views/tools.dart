@@ -31,17 +31,17 @@ class ToolsView extends ConsumerStatefulWidget {
 }
 
 class _ToolViewState extends ConsumerState<ToolsView> {
-  late final ScrollController _scrollController;
+  late final ScrollController _controller;
 
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController();
+    _controller = sheetScrollController(context);
     ref.listenManual(currentPageLabelProvider, (prev, next) {
       if (next == PageLabel.tools) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollController.hasClients) {
-            _scrollController.jumpTo(0);
+          if (_controller.hasClients) {
+            _controller.jumpTo(0);
           }
         });
       }
@@ -50,7 +50,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
@@ -130,16 +130,17 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     ];
     return Scaffold(
       title: context.appLocalizations.tools,
-      body: ListView(
-        controller: _scrollController,
-        primary: false,
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: context.sectionsTopPadding,
-          bottom: 20 + context.bottomInset,
+      body: Builder(
+        builder: (context) => PrismListView(
+          key: toolsStoreKey,
+          controller: _controller,
+          itemCount: items.length,
+          itemBuilder: (_, index) => items[index],
+          padding: context.listInsets.page(
+            top: context.sectionsTopPadding,
+            bottom: 20 + context.bottomInset,
+          ),
         ),
-        children: items,
       ),
     );
   }
@@ -162,14 +163,18 @@ class _LocaleItem extends ConsumerWidget {
     return ListItem<Locale?>.options(
       leading: const GlyphIcon(AppGlyphs.language),
       title: Text(context.appLocalizations.language),
-      options: [null, ...AppLocalizations.delegate.supportedLocales],
+      options: [null, ...AppLocalizations.supportedLocales],
       onChanged: (Locale? locale) {
         ref
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(locale: locale?.toString()));
       },
       textBuilder: (locale) => _getLocaleString(context, locale),
-      value: currentLocale,
+      value: currentLocale == null
+          ? null
+          : basicLocaleListResolution([
+              currentLocale,
+            ], AppLocalizations.supportedLocales),
     );
   }
 }

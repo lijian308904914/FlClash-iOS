@@ -38,16 +38,12 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     super.initState();
     coreEventManager.addListener(this);
     ref.read(updatingActionProvider.notifier);
+    // A rejected profile stays selected on purpose: silently reverting to
+    // the previous one hides the error and looks like the switch was lost.
     ref.listenManual(currentProfileIdProvider, (prev, next) {
       if (prev == next) return;
-      runAfterFrame(() async {
-        if (!mounted || ref.read(currentProfileIdProvider) != next) return;
-        final setup = ref.read(setupActionProvider.notifier);
-        if (!await setup.inputsApplied() &&
-            mounted &&
-            ref.read(currentProfileIdProvider) == next) {
-          await setup.fullSetup();
-        }
+      runAfterFrame(() {
+        unawaited(ref.read(setupActionProvider.notifier).fullSetup());
       });
     });
     ref.listenManual(updateParamsProvider, (prev, next) {
@@ -76,7 +72,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       },
     );
     ref.listenManual(mitmModulesProvider, (prev, next) {
-      if (mitmFeature && prev?.value != null && next.hasValue) {
+      if (rsFeature &&
+          prev?.value != null &&
+          next.hasValue &&
+          ref.read(patchClashConfigProvider).mitm.enable) {
         ref
             .read(setupActionProvider.notifier)
             .applyProfileDebounce(silence: true);
@@ -94,6 +93,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     ref.listenManual(coreStatusProvider, (prev, next) {
       if (next == CoreStatus.connected && prev != CoreStatus.connected) {
         _syncLogStream();
+      }
+      if (prev == CoreStatus.connected && next != CoreStatus.connected) {
+        ref.read(requestsProvider.notifier).closeAll();
       }
     }, fireImmediately: true);
   }
@@ -167,6 +169,12 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   }
 
   @override
+  void onRequestsClosed(Set<String> ids) {
+    ref.read(requestsProvider.notifier).close(ids);
+    super.onRequestsClosed(ids);
+  }
+
+  @override
   void onDns(DnsQuery dnsQuery) {
     ref.read(dnsQueriesProvider.notifier).addQuery(dnsQuery);
     ref.read(dnsQueryCountProvider.notifier).update((count) => count + 1);
@@ -175,17 +183,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> onLoaded(String providerName) async {
-    ExternalProvider? provider;
-    try {
-      provider = await _core.getExternalProvider(providerName);
-    } on CoreMethodException catch (error) {
-      if (!error.isCoreUnavailable) rethrow;
-      commonPrint.log(
-        'provider refresh cancelled: VPN core disconnected',
-        logLevel: LogLevel.debug,
-      );
-      return;
-    }
+    final provider = await _core.getExternalProvider(providerName);
     if (!mounted) {
       return;
     }
@@ -205,6 +203,8 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       return;
     }
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+    ref.read(coreStopReasonProvider.notifier).value = message;
+    ref.read(setupActionProvider.notifier).onCoreLost();
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
       dialogs.showBanner(message, level: BannerLevel.error);
     }
