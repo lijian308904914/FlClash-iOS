@@ -1,0 +1,480 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 5dba21b..cd1b68c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1237,6 +1237,26 @@ dependencies = [
+  "tracing",
+ ]
+ 
++[[package]]
++name = "concord-ios"
++version = "0.1.0"
++dependencies = [
++ "concord-api",
++ "concord-common",
++ "concord-controller",
++ "concord-engine",
++ "concord-ffi",
++ "concord-platform",
++ "concord-proto",
++ "concord-rpc",
++ "log",
++ "serde_json",
++ "tokio",
++ "tokio-util",
++ "tracing",
++ "tracing-subscriber",
++]
++
+ [[package]]
+ name = "concord-ipc"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 3b625f8..a683e7a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -30,6 +30,7 @@ members = [
+     "crates/test-support",
+     "bins/desktop",
+     "bins/android",
++    "bins/ios",
+     "tools/api-bench",
+     "tools/bench",
+     "xtask",
+diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
+new file mode 100644
+index 0000000..bb2239f
+--- /dev/null
++++ b/bins/ios/Cargo.toml
+@@ -0,0 +1,34 @@
++[package]
++name = "concord-ios"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++publish.workspace = true
++description = "Concord as an iOS static library for a Network Extension host"
++repository.workspace = true
++
++[lib]
++name = "concord"
++crate-type = ["staticlib", "rlib"]
++doctest = false
++
++[dependencies]
++concord-common = { workspace = true, features = ["io"] }
++concord-api = { workspace = true }
++concord-controller = { workspace = true }
++concord-engine = { workspace = true }
++concord-ffi = { workspace = true }
++concord-platform = { workspace = true }
++concord-proto = { workspace = true }
++concord-rpc = { workspace = true }
++serde_json = { workspace = true }
++tokio = { workspace = true, features = ["full"] }
++tokio-util = { workspace = true }
++tracing = { workspace = true, features = ["release_max_level_debug"] }
++# Never called here: it caps the `log` records that dependencies such as rustls compile in.
++log = { workspace = true, features = ["release_max_level_debug"] }
++tracing-subscriber = { workspace = true }
++
++[lints]
++workspace = true
+diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
+new file mode 100644
+index 0000000..5c7781d
+--- /dev/null
++++ b/bins/ios/src/lib.rs
+@@ -0,0 +1,307 @@
++//! Concord as an iOS static library: the Network Extension starts it, hands it the
++//! `utun` descriptor the system gave the tunnel, and reads and writes the JSON-RPC frames
++//! of the Flutter app over a Unix socket of its own.
++//!
++//! Everything the Android library does through JNI is done here through C: `concord_ios_start`
++//! is `JNI_OnLoad`, `concord_ios_tun_start` is `Core.startTun`, and `concord_ios_listen` takes
++//! the place of the Dart native API table, since the app and the core live in different
++//! processes on iOS.
++
++#![allow(
++    unsafe_code,
++    reason = "the exported C functions take and return raw pointers by definition"
++)]
++
++use std::ffi::{CStr, c_char};
++use std::os::fd::{FromRawFd, OwnedFd};
++use std::sync::{Arc, Mutex, OnceLock};
++
++use concord_api::{Control, ControlOptions, ControlService, EventBus, LogBridge};
++use concord_common::sync::lock;
++use concord_engine::{Engine, EngineConfig};
++use concord_ffi::{Hub, Receiver};
++use concord_proto::types::{Empty, TunSource, TunStartParams};
++use concord_rpc::Server;
++use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
++use tokio::net::{UnixListener, UnixStream};
++use tokio::runtime::{Builder, Runtime};
++use tokio::sync::mpsc;
++use tokio_util::sync::CancellationToken;
++use tracing_subscriber::layer::SubscriberExt;
++
++/// The Android library's own capabilities: the tun comes from the host, and there is no
++/// `VpnService` to ask about sockets or owners, so nothing else is claimed.
++const CAPABILITIES: [&str; 1] = ["tun.inherited"];
++
++struct Core {
++    runtime: Runtime,
++    control: Arc<Control>,
++    hub: Arc<Hub>,
++}
++
++static CORE: OnceLock<Option<Core>> = OnceLock::new();
++
++fn core() -> Option<&'static Core> {
++    CORE.get().and_then(|core| core.as_ref())
++}
++
++fn notice(message: &str) {
++    eprintln!("[concord] {message}");
++}
++
++fn start() -> Option<Core> {
++    concord_platform::ignore_sigpipe();
++    concord_platform::raise_fd_limit();
++    let workers = concord_platform::assignable_cpus().map_or(2, |count| count.get());
++    let mut builder = Builder::new_multi_thread();
++    builder
++        .worker_threads(workers)
++        .thread_name("concord")
++        .enable_all();
++    let runtime = builder.build().ok()?;
++    let entered = runtime.enter();
++
++    let bus = EventBus::new();
++    let bridge = LogBridge::new(bus.gate().clone(), bus.clone(), false);
++    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry().with(bridge));
++
++    // A Network Extension owns the tunnel the way a `VpnService` does, so the engine takes the
++    // Android answers about descriptors and routes.
++    let platform = Arc::new(concord_platform::NativePlatform::new());
++    let engine = Engine::new(EngineConfig {
++        sink: bus.clone(),
++        android: true,
++        platform,
++    });
++    let control = Control::new(
++        engine,
++        bus,
++        ControlOptions {
++            privileged: false,
++            capabilities: CAPABILITIES.map(String::from).to_vec(),
++            build: env!("CARGO_PKG_VERSION").to_owned(),
++            profile_controller: false,
++        },
++    );
++    let server = Arc::new(Server::new(control.clone()));
++    runtime.spawn(concord_controller::serve(
++        control.clone(),
++        CancellationToken::new(),
++    ));
++    drop(entered);
++    let hub = Hub::new(runtime.handle().clone(), server);
++    concord_ffi::set_notice(notice);
++    concord_ffi::install(hub.clone());
++    notice("started");
++    Some(Core {
++        runtime,
++        control,
++        hub,
++    })
++}
++
++fn ok(started: bool) -> i32 {
++    if started { 0 } else { -1 }
++}
++
++fn block_on(run: impl std::future::Future<Output = bool>) -> i32 {
++    let Some(core) = core() else {
++        return -1;
++    };
++    ok(core.runtime.block_on(run))
++}
++
++/// Starts the core, once per process; later calls only report whether it runs. Returns 0 when it
++/// runs, -1 when it could not start.
++#[unsafe(no_mangle)]
++pub extern "C" fn concord_ios_start() -> i32 {
++    let started = std::panic::catch_unwind(|| CORE.get_or_init(start).is_some());
++    ok(started.unwrap_or(false))
++}
++
++/// Serves the app's JSON-RPC sessions on `path`, one session per connection, each frame a line.
++/// Returns 0 once the socket is bound, -1 when the core is not up or the socket cannot be bound.
++///
++/// # Safety
++/// `path` must be a NUL-terminated string.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn concord_ios_listen(path: *const c_char) -> i32 {
++    let Some(core) = core() else {
++        return -1;
++    };
++    if path.is_null() {
++        return -1;
++    }
++    // SAFETY: the caller guarantees a NUL-terminated string.
++    let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else {
++        return -1;
++    };
++    let path = path.to_owned();
++    let _ = std::fs::remove_file(&path);
++    match UnixListener::bind(&path) {
++        Ok(listener) => {
++            core.runtime
++                .handle()
++                .clone()
++                .spawn(async move { accept(core, listener).await });
++            0
++        }
++        Err(err) => {
++            eprintln!("[concord] bind {path}: {err}");
++            -1
++        }
++    }
++}
++
++async fn accept(core: &'static Core, listener: UnixListener) {
++    loop {
++        match listener.accept().await {
++            Ok((stream, _)) => serve(core, stream),
++            Err(err) => {
++                notice(&format!("accept: {err}"));
++                break;
++            }
++        }
++    }
++}
++
++struct Sink(Mutex<mpsc::UnboundedSender<Vec<u8>>>);
++
++impl Receiver for Sink {
++    fn deliver(&mut self, message: Vec<u8>) -> bool {
++        lock(&self.0).send(message).is_ok()
++    }
++}
++
++/// One connection, one session: its frames go into the hub, and what the core delivers comes
++/// back out of it. A connection that ends ends the session, cancelling what it started.
++fn serve(core: &'static Core, stream: UnixStream) {
++    let (read, mut write) = stream.into_split();
++    let (sender, mut outbox) = mpsc::unbounded_channel::<Vec<u8>>();
++    let session = core.hub.open(Box::new(Sink(Mutex::new(sender))));
++    core.runtime.handle().clone().spawn(async move {
++        let mut lines = BufReader::new(read).lines();
++        loop {
++            match lines.next_line().await {
++                Ok(Some(line)) => {
++                    if !core.hub.send(session, line.as_bytes()) {
++                        break;
++                    }
++                }
++                _ => break,
++            }
++        }
++        core.hub.close(session);
++    });
++    core.runtime.handle().clone().spawn(async move {
++        let mut ended = false;
++        while let Some(mut message) = outbox.recv().await {
++            message.push(b'\n');
++            if write.write_all(&message).await.is_err() {
++                ended = true;
++                break;
++            }
++        }
++        if !ended {
++            let _ = write.shutdown().await;
++        }
++    });
++}
++
++/// Adopts `fd`, the `utun` descriptor the tunnel owns, and starts the tun on it. `address` and
++/// `dns` are comma-separated, each address a CIDR prefix. Returns 0 when the tun runs.
++///
++/// # Safety
++/// `fd` is transferred to the core whatever this returns; the strings, when set, are
++/// NUL-terminated.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn concord_ios_tun_start(
++    fd: i32,
++    mtu: u32,
++    address: *const c_char,
++    dns: *const c_char,
++    congestion: *const c_char,
++) -> i32 {
++    let Some(core) = core() else {
++        return -1;
++    };
++    if fd < 0 {
++        return -1;
++    }
++    let list = |pointer: *const c_char| -> Vec<String> {
++        if pointer.is_null() {
++            return Vec::new();
++        }
++        // SAFETY: the caller guarantees a NUL-terminated string.
++        let text = unsafe { CStr::from_ptr(pointer) }.to_string_lossy();
++        text.split(',')
++            .map(str::trim)
++            .filter(|item| !item.is_empty())
++            .map(str::to_owned)
++            .collect()
++    };
++    let address = list(address);
++    let dns = list(dns);
++    let congestion = (!congestion.is_null()).then(|| {
++        // SAFETY: as above.
++        unsafe { CStr::from_ptr(congestion) }.to_string_lossy().into_owned()
++    });
++    // SAFETY: the descriptor is the host's to hand over, and the core closes it.
++    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
++    let handle = core.control.adopted_fds().adopt(fd);
++    let started = core.runtime.block_on({
++        let control = core.control.clone();
++        async move {
++            control
++                .tun_start(TunStartParams {
++                    source: TunSource::Inherited { handle },
++                    mtu: (mtu > 0).then_some(mtu),
++                    address,
++                    dns,
++                    congestion_controller: congestion.filter(|value| !value.is_empty()),
++                })
++                .await
++        }
++    });
++    match started {
++        Ok(()) => 0,
++        Err(err) => {
++            eprintln!("[concord] tun.start: {err}");
++            -1
++        }
++    }
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn concord_ios_tun_stop() -> i32 {
++    block_on(async {
++        let Some(core) = core() else { return false };
++        core.control.tun_stop(Empty {}).await.is_ok()
++    })
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn concord_ios_engine_start() -> i32 {
++    block_on(async {
++        let Some(core) = core() else { return false };
++        core.control.engine_start(Empty {}).await.is_ok()
++    })
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn concord_ios_engine_stop() -> i32 {
++    block_on(async {
++        let Some(core) = core() else { return false };
++        core.control.engine_stop(Empty {}).await.is_ok()
++    })
++}
++
++/// Undoes the engine and the tun, for a tunnel that is being torn down.
++#[unsafe(no_mangle)]
++pub extern "C" fn concord_ios_shutdown() -> i32 {
++    block_on(async {
++        let Some(core) = core() else { return false };
++        core.control.shutdown().await;
++        true
++    })
++}
+diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
+index 25d0f8d..0e3fc4f 100644
+--- a/crates/tun/src/device/mod.rs
++++ b/crates/tun/src/device/mod.rs
+@@ -243,7 +243,7 @@ impl TunDevice {
+     /// `:112`). On Linux an address already there is skipped (`tun_linux.go:185`, `:194`). A
+     /// failure drops the device, and the interface with the addresses already added
+     /// goes with it.
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     pub fn create(options: &TunOptions) -> io::Result<Self> {
+         #[cfg(target_os = "linux")]
+         match Self::build(options, true) {
+@@ -255,7 +255,7 @@ impl TunDevice {
+         Self::build(options, false)
+     }
+ 
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     #[cfg_attr(
+         not(target_os = "linux"),
+         allow(unused_variables, reason = "offload is Linux-only")
+@@ -358,6 +358,15 @@ impl TunDevice {
+         ))
+     }
+ 
++    /// The Network Extension creates the interface on iOS, as the `VpnService` does on Android.
++    #[cfg(target_os = "ios")]
++    pub fn create(_options: &TunOptions) -> io::Result<Self> {
++        Err(io::Error::new(
++            io::ErrorKind::Unsupported,
++            "the Network Extension creates the interface; adopt its descriptor",
++        ))
++    }
++
+     /// Adopts the descriptor of a `VpnService` interface. The descriptor is closed on every
+     /// failure path, including the ones before tun-rs takes it over.
+     #[cfg(unix)]
+@@ -382,9 +391,9 @@ impl TunDevice {
+                 tracing::warn!("utun pending-packet limit not set: {err}");
+             }
+         }
+-        #[cfg(not(target_os = "android"))]
++        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+         let (name, index) = (inner.name().unwrap_or_default(), inner.if_index().ok());
+-        #[cfg(target_os = "android")]
++        #[cfg(any(target_os = "android", target_os = "ios"))]
+         let (name, index) = (String::new(), None);
+         TunDevice {
+             inner: DeviceIo::Tokio(inner),
+diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
+index 6312468..9081516 100644
+--- a/crates/tun/src/options.rs
++++ b/crates/tun/src/options.rs
+@@ -207,7 +207,7 @@ impl TunOptions {
+ 
+     /// A macOS utun is named by its kernel unit, so any other name is left for the kernel to pick,
+     /// as mihomo picks one itself.
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     pub(crate) fn device_name(&self, os: crate::route::Os) -> Option<&str> {
+         let name = self.device.as_deref().filter(|name| !name.is_empty())?;
+         let named_by_unit = name
+@@ -254,7 +254,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     fn macos_leaves_a_name_that_is_not_a_utun_unit_to_the_kernel() {
+         use crate::route::Os;
+ 
+diff --git a/rust-toolchain.toml b/rust-toolchain.toml
+index 7e773e2..703f43e 100644
+--- a/rust-toolchain.toml
++++ b/rust-toolchain.toml
+@@ -3,6 +3,7 @@ channel = "1.100.0"
+ components = ["clippy", "rustfmt"]
+ targets = [
+   "aarch64-apple-darwin",
++  "aarch64-apple-ios",
+   "x86_64-apple-darwin",
+   "aarch64-linux-android",
+   "armv7-linux-androideabi",
