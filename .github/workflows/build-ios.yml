@@ -20,6 +20,11 @@ jobs:
     # Xcode 16 one, and the macOS 15 image carries that toolchain.
     runs-on: macos-15-intel
     timeout-minutes: 180
+    # QuickJS calls the stack guard helper that iOS only exposes from 12 on,
+    # so nothing may link against the 10.0 floor Rust assumes by default.
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+      CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS: "-Clink-arg=-mios-version-min=15.0"
     steps:
       - name: Allow https submodules
         run: git config --global url."https://github.com/".insteadOf "git@github.com:"
