@@ -83,10 +83,10 @@ index 0000000..bb2239f
 +workspace = true
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
 new file mode 100644
-index 0000000..f6df69f
+index 0000000..e57d3d9
 --- /dev/null
 +++ b/bins/ios/src/lib.rs
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,360 @@
 +//! Concord as an iOS static library: the Network Extension starts it, hands it the
 +//! `utun` descriptor the system gave the tunnel, and reads and writes the JSON-RPC frames
 +//! of the Flutter app over a Unix socket of its own.
@@ -198,7 +198,13 @@ index 0000000..f6df69f
 +    let Some(core) = core() else {
 +        return -1;
 +    };
-+    ok(core.runtime.block_on(run))
++    // A panic must not unwind out of the extension: it aborts the process.
++    let answer =
++        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.runtime.block_on(run)));
++    answer.unwrap_or_else(|_| {
++        notice("call panicked");
++        -1
++    })
 +}
 +
 +/// Starts the core, once per process; later calls only report whether it runs. Returns 0 when it
@@ -216,6 +222,20 @@ index 0000000..f6df69f
 +/// `path` must be a NUL-terminated string.
 +#[unsafe(no_mangle)]
 +pub unsafe extern "C" fn concord_ios_listen(path: *const c_char) -> i32 {
++    // A panic must not unwind out of the extension: it aborts the process, and the tunnel
++    // reads that as a start that never finished.
++    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
++        listen(path)
++    }));
++    answer.unwrap_or_else(|_| {
++        notice("listen panicked");
++        -1
++    })
++}
++
++/// # Safety
++/// `path` must be a NUL-terminated string.
++unsafe fn listen(path: *const c_char) -> i32 {
 +    let Some(core) = core() else {
 +        return -1;
 +    };
@@ -232,7 +252,13 @@ index 0000000..f6df69f
 +        return 0;
 +    }
 +    let _ = std::fs::remove_file(&path);
-+    match UnixListener::bind(&path) {
++    // The bind hands the socket to the runtime's reactor, which only exists inside the
++    // runtime: outside it tokio panics instead of answering.
++    let bound = {
++        let _entered = core.runtime.enter();
++        UnixListener::bind(&path)
++    };
++    match bound {
 +        Ok(listener) => {
 +            LISTENING.store(true, Ordering::SeqCst);
 +            core.runtime
@@ -313,6 +339,25 @@ index 0000000..f6df69f
 +/// NUL-terminated.
 +#[unsafe(no_mangle)]
 +pub unsafe extern "C" fn concord_ios_tun_start(
++    fd: i32,
++    mtu: u32,
++    address: *const c_char,
++    dns: *const c_char,
++    congestion: *const c_char,
++) -> i32 {
++    // A panic must not unwind out of the extension: it aborts the process.
++    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
++        tun_start(fd, mtu, address, dns, congestion)
++    }));
++    started.unwrap_or_else(|_| {
++        notice("tun.start panicked");
++        -1
++    })
++}
++
++/// # Safety
++/// As [concord_ios_tun_start].
++unsafe fn tun_start(
 +    fd: i32,
 +    mtu: u32,
 +    address: *const c_char,
