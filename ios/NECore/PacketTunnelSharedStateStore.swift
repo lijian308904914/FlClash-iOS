@@ -118,6 +118,7 @@ struct PacketTunnelVPNOptions: Decodable {
     case bypassDomain
     case stack
     case routeAddress
+    case routes
     case mtu
     case congestionController
   }
@@ -133,8 +134,12 @@ struct PacketTunnelVPNOptions: Decodable {
     bypassDomain =
       try container.decodeIfPresent([String].self, forKey: .bypassDomain) ?? []
     stack = try container.decodeIfPresent(String.self, forKey: .stack) ?? ""
-    routeAddress =
-      try container.decodeIfPresent([String].self, forKey: .routeAddress) ?? []
+    // The app writes the routes under `routes`; older builds said
+    // `routeAddress`.
+    routeAddress = try container.decodeIfPresent(
+      [String].self,
+      forKey: .routes
+    ) ?? container.decodeIfPresent([String].self, forKey: .routeAddress) ?? []
     mtu = try container.decodeIfPresent(Int.self, forKey: .mtu) ?? 0
     congestionController =
       try container.decodeIfPresent(

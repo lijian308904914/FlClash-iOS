@@ -13,6 +13,7 @@ import 'package:path/path.dart';
 
 import 'api/core_api.dart';
 import 'api/core_client.dart';
+import 'api/errors.dart';
 import 'api/frame_channel.dart';
 import 'api/rpc_core_api.dart';
 import 'backend.dart';
@@ -301,8 +302,13 @@ class IOSCore extends CoreBackend {
     try {
       await _channel.waitUntilConnected(const Duration(seconds: 20));
     } catch (error) {
-      throw StateError(
-        'The tunnel did not answer: ${compactError(error)}',
+      // The host recorded what it did; without it the only evidence left is
+      // that no frame arrived.
+      throw CoreMethodException(
+        code: 'tunnel_unavailable',
+        message:
+            '${currentAppLocalizations.coreUnavailableTip} '
+            '(${await _tunnelStatus()})${await _hostTrace()}',
       );
     }
     _connected = true;
@@ -341,8 +347,30 @@ class IOSCore extends CoreBackend {
     );
     final status = await iosPlatform.startTunnel();
     if (status != 'connected') {
-      throw StateError('The tunnel did not start: $status');
+      throw CoreMethodException(
+        code: 'tunnel_unavailable',
+        message:
+            '${currentAppLocalizations.coreUnavailableTip} '
+            '($status)${await _hostTrace()}',
+      );
     }
+  }
+
+  /// What the host recorded while it was asked for the tunnel, plus the socket
+  /// the app is about to reach: a tunnel that never answers leaves little else.
+  Future<String> _hostTrace() async {
+    final parts = <String>[];
+    try {
+      final socket = await iosPlatform.coreSocketPath();
+      parts.add('socket=${socket ?? 'none'}');
+    } catch (_) {}
+    try {
+      final trace = await iosPlatform.diagnostics();
+      if (trace.isNotEmpty) {
+        parts.add(trace);
+      }
+    } catch (_) {}
+    return parts.isEmpty ? '' : ' | ${parts.join(' | ')}';
   }
 
   Future<String> _tunnelStatus() async {
@@ -372,7 +400,12 @@ class IOSCore extends CoreBackend {
       if (!_tunStarted) {
         _tunStarted = await iosPlatform.startTun();
         if (!_tunStarted) {
-          throw StateError('The Core did not take the tun descriptor');
+          throw CoreMethodException(
+            code: 'tunnel_unavailable',
+            message:
+                '${currentAppLocalizations.coreUnavailableTip} '
+                '(tun refused)${await _hostTrace()}',
+          );
         }
       }
       await api.startEngine();

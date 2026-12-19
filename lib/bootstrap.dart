@@ -181,7 +181,13 @@ class Bootstrap {
         _container.read(patchClashConfigProvider).mixedPort,
       );
     }
-    await _container.read(coreActionProvider.notifier).startCore();
+    // Bounded: a Core that never answers must not hold the screens forever.
+    try {
+      await _container
+          .read(coreActionProvider.notifier)
+          .startCore()
+          .timeout(const Duration(seconds: 45));
+    } catch (_) {}
     try {
       if (!_bootDecision.isDegraded) {
         await _container.read(setupActionProvider.notifier).initStatus();

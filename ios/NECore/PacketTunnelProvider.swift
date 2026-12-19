@@ -22,7 +22,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     options: [String: NSObject]?,
     completionHandler: @escaping (Error?) -> Void
   ) {
-    logger.info("startTunnel begin")
+    trace("startTunnel begin")
     sharedStateStore.clearRunTime()
     PacketTunnelSharedStateStore.inMemorySharedState = nil
 
@@ -41,35 +41,72 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     guard sharedStateStore.appGroupDirectory() != nil,
           sharedStateStore.loadVPNOptions() != nil else {
+      trace("no app group or no vpn options")
       logger.error("startTunnel failed: no app group or no vpn options")
       completionHandler(PacketTunnelProviderError.missingConfiguration)
       return
     }
+    trace("shared state ready")
 
     guard concord_ios_start() == 0 else {
+      trace("core did not start")
       logger.error("startTunnel failed: the core did not start")
       completionHandler(PacketTunnelProviderError.coreRejected)
       return
     }
+    trace("core started")
 
     guard let path = socketPath() else {
+      trace("no socket path")
       completionHandler(PacketTunnelProviderError.missingConfiguration)
       return
     }
     if !listening {
       guard concord_ios_listen(path) == 0 else {
+        trace("listen failed at \(path)")
         logger.error("startTunnel failed: the core did not listen")
         completionHandler(PacketTunnelProviderError.coreRejected)
         return
       }
       listening = true
+      trace("listening at \(path)")
     }
     // No network settings yet: the tunnel intercepts nothing until the app
     // starts a run, so an idle Core costs nothing but a badge.
     settingsInstalled = false
+    trace("ready")
     logger.info("startTunnel ready")
     completionHandler(nil)
   }
+
+  /// The extension's own log is out of the app's reach, so the stages it went
+  /// through are written where the app can read them.
+  private func trace(_ message: String) {
+    logger.info("\(message, privacy: .public)")
+    guard let directory = sharedStateStore.appGroupDirectory() else {
+      return
+    }
+    let url = directory.appendingPathComponent("ne-diagnostics.log")
+    let line = String(
+      format: "%.2fs %@\n",
+      Date().timeIntervalSince(Self.bootDate),
+      message
+    )
+    guard let data = line.data(using: .utf8) else {
+      return
+    }
+    if let handle = try? FileHandle(forWritingTo: url) {
+      defer { try? handle.close() }
+      if let size = try? handle.seekToEnd(), size > 48 * 1024 {
+        try? handle.truncate(atOffset: 0)
+      }
+      try? handle.write(contentsOf: data)
+    } else {
+      try? data.write(to: url)
+    }
+  }
+
+  private static let bootDate = Date()
 
   override func stopTunnel(
     with reason: NEProviderStopReason,
@@ -107,6 +144,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
   private func startTun(_ completion: @escaping (Bool) -> Void) {
     guard let options = sharedStateStore.loadVPNOptions() else {
+      trace("tun.start: no options")
       completion(false)
       return
     }
@@ -117,6 +155,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
       }
       guard let descriptor = self.networkConfiguration.tunnelFileDescriptor()
       else {
+        self.trace("tun.start: no utun descriptor")
         self.logger.error("startTun failed: no utun descriptor")
         completion(false)
         return
@@ -135,6 +174,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         self.networkConfiguration.tunDNS(for: options),
         options.congestionController
       )
+      self.trace("tun.start result=\(started)")
       self.logger.info("startTun result=\(started, privacy: .public)")
       completion(started == 0)
     }
@@ -149,6 +189,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return
       }
       if let error {
+        self.trace("tun.start settings: \(error.localizedDescription)")
         self.logger.error("tun.start settings: \(error.localizedDescription)")
         completion(false)
         return
