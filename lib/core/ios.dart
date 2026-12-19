@@ -409,6 +409,12 @@ class IOSCore extends CoreBackend {
         }
       }
       await api.startEngine();
+      // The tunnel carries traffic from here: what the host did to get there
+      // belongs in the log, where a run that carries nothing can be read.
+      commonPrint.log(
+        'ios run: tun=$_tunStarted tunnel=${await _tunnelStatus()}'
+        '${await _hostTrace()}',
+      );
       return;
     }
     try {
